@@ -31,6 +31,13 @@ node scripts/lolipop.mjs login          # ログインしてセッションを�
 node scripts/lolipop.mjs status        # 契約情報(プラン・アカウント・期限)を取得
 node scripts/lolipop.mjs domains      # 独自ドメイン設定の一覧(ドメイン+公開フォルダ)
 node scripts/lolipop.mjs subdomains  # サブドメイン設定の一覧
+
+# サブドメイン追加(公開フォルダ紐付け込み。フォルダが無ければサーバー上に自動作成される)
+node scripts/lolipop.mjs subdomain-add <サブドメイン名> <公開フォルダ> [親ドメイン]
+# 例: subdomain-add newclient newclient   → newclient.studio-benjamin.jp が /newclient に紐付く
+
+# サブドメイン解除(削除)。破壊的操作なので実行前に必ずユーザーの明示的な了承を得ること
+node scripts/lolipop.mjs subdomain-remove <サブドメイン名>
 node scripts/lolipop.mjs ssl          # 独自SSLの設定状況(保護済み/未保護)
 node scripts/lolipop.mjs verify <url> # 本人確認メールの認証URLを開く(下記参照)
 node scripts/lolipop.mjs dump <path>  # 任意の管理ページのテキスト/リンク/フォームを出力

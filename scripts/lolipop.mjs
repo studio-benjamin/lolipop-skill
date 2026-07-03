@@ -126,13 +126,16 @@ async function extractDomainRows(page, key) {
     .filter((d) => !seen.has(d[key]) && seen.add(d[key]));
 }
 
-// ページの可視テキストを整形して返す
+// ページの可視テキストを整形して返す(ナビゲーション直後の競合はリトライ)
 async function pageText(page) {
-  return (
-    await page.evaluate(() => document.body.innerText)
-  )
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  for (let i = 0; ; i++) {
+    try {
+      return (await page.evaluate(() => document.body.innerText)).replace(/\n{3,}/g, '\n\n').trim();
+    } catch (e) {
+      if (i >= 3) throw e;
+      await page.waitForTimeout(1000);
+    }
+  }
 }
 
 const commands = {
@@ -198,6 +201,94 @@ const commands = {
     await page.goto(BASE + '/?mode=subdomain', { waitUntil: 'domcontentloaded' });
     const subdomains = await extractDomainRows(page, 'subdomain');
     console.log(JSON.stringify({ ok: true, count: subdomains.length, subdomains }, null, 2));
+  },
+
+  // サブドメイン追加 + 公開フォルダ紐付け
+  // 使い方: subdomain-add <サブドメイン名> <公開フォルダ> [親ドメイン]
+  // フォルダがサーバー上に無い場合は自動作成される(ロリポップの仕様)
+  async 'subdomain-add'({ page }, name, folder, parent) {
+    if (!name || !folder) fail('使い方: lolipop.mjs subdomain-add <サブドメイン名> <公開フォルダ> [親ドメイン]');
+    page.on('dialog', (d) => d.accept());
+    await ensureLoggedIn(page);
+    await page.goto(BASE + '/?mode=subdomain', { waitUntil: 'domcontentloaded' });
+    await page.click('#set-domain'); // 新規作成
+    await page.waitForLoadState('domcontentloaded');
+
+    await page.fill('input[name="subdomain"]', name);
+    if (parent) {
+      await page.selectOption('select[name="domain"]', parent);
+    } else {
+      // 親ドメイン未指定なら選択肢が1つだけの場合それを選ぶ
+      const opts = (
+        await page.$$eval('select[name="domain"] option', (os) => os.map((o) => o.value))
+      ).filter(Boolean);
+      if (opts.length !== 1) fail(`親ドメインを指定してください。候補: ${opts.join(', ')}`);
+      await page.selectOption('select[name="domain"]', opts[0]);
+      parent = opts[0];
+    }
+    await page.fill('input[name="path"]', folder);
+    await page.click('a[href="javascript:checkDomain();"]'); // 作成 → インライン確認表示
+
+    const confirmBtn = page.locator('a[href*="registerDomain"]');
+    await confirmBtn.waitFor({ timeout: 10000 });
+    await confirmBtn.click(); // 設定 (JSダイアログは自動accept)
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForTimeout(2000);
+
+    const text = await pageText(page);
+    const fqdn = `${name}.${parent}`;
+    const ok = text.includes('完了しました');
+    const message =
+      text.match(/[^\n]*完了しました[^\n]*/)?.[0] ??
+      text.match(/[^\n]*(できません|失敗|不正)[^\n]*/)?.[0] ??
+      null;
+    console.log(JSON.stringify({ ok, subdomain: fqdn, folder, message }, null, 2));
+    if (!ok) {
+      await saveDebug(page, 'subdomain-add');
+      process.exit(1);
+    }
+  },
+
+  // サブドメイン解除(削除)。対象はサブドメイン名で完全一致指定
+  async 'subdomain-remove'({ page }, name) {
+    if (!name) fail('使い方: lolipop.mjs subdomain-remove <サブドメイン名またはFQDN>');
+    page.on('dialog', (d) => d.accept());
+    await ensureLoggedIn(page);
+    await page.goto(BASE + '/?mode=subdomain', { waitUntil: 'domcontentloaded' });
+
+    // 対象行のチェックボックスを特定(行内にFQDNを含み、subdomains[...]のcheckboxを持つ行)
+    const target = await page.evaluate((name) => {
+      const rows = [...document.querySelectorAll('table tr')];
+      const hits = rows.filter((r) => {
+        const link = r.querySelector('td a[href^="http"]');
+        if (!link) return false;
+        const host = link.textContent.trim().replace(/^https?:\/\/|\/$/g, '');
+        return host === name || host.split('.')[0] === name;
+      });
+      const boxes = [...new Set(hits.map((r) => r.querySelector('input[name^="subdomains["]')?.name).filter(Boolean))];
+      return boxes;
+    }, name);
+
+    if (target.length === 0) fail(`サブドメイン "${name}" が見つかりません`);
+    if (target.length > 1) fail(`"${name}" に複数マッチしました。FQDNで指定してください`);
+
+    await page.check(`input[name="${target[0].replace(/([\[\]])/g, '\\$1')}"]`);
+    await page.click('#remove-domain'); // サブドメイン解除
+    await page.waitForLoadState('domcontentloaded');
+    await page.waitForTimeout(1500);
+
+    const text = await pageText(page);
+    // 成功時は「以下のサブドメインの削除が完了しました。」画面になる
+    const ok = text.includes('完了しました');
+    const message =
+      text.match(/[^\n]*完了しました[^\n]*/)?.[0] ??
+      text.match(/[^\n]*(できません|失敗|不正)[^\n]*/)?.[0] ??
+      null;
+    console.log(JSON.stringify({ ok, removed: name, message }, null, 2));
+    if (!ok) {
+      await saveDebug(page, 'subdomain-remove');
+      process.exit(1);
+    }
   },
 
   // 独自SSL (?mode=ssl) の設定状況
