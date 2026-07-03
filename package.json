@@ -1,0 +1,13 @@
+{
+  "name": "lolipop-skill",
+  "version": "0.1.0",
+  "description": "Agent skill for operating the Lolipop! rental server admin panel via browser automation",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "postinstall": "playwright install chromium"
+  },
+  "dependencies": {
+    "playwright": "^1.50.0"
+  }
+}
