@@ -27,10 +27,14 @@ cp .env.example .env # ログイン情報を記入
 すべてリポジトリルートで実行する。出力はJSON(stdout)。
 
 ```bash
-node scripts/lolipop.mjs login        # ログインしてセッションをローカル保存
-node scripts/lolipop.mjs status      # 契約情報(プラン・アカウント・期限)を取得
-node scripts/lolipop.mjs dump <path> # 任意の管理ページのテキスト/リンク/フォームを出力
-node scripts/lolipop.mjs logout      # 保存セッションを破棄
+node scripts/lolipop.mjs login          # ログインしてセッションをローカル保存
+node scripts/lolipop.mjs status        # 契約情報(プラン・アカウント・期限)を取得
+node scripts/lolipop.mjs domains      # 独自ドメイン設定の一覧(ドメイン+公開フォルダ)
+node scripts/lolipop.mjs subdomains  # サブドメイン設定の一覧
+node scripts/lolipop.mjs ssl          # 独自SSLの設定状況(保護済み/未保護)
+node scripts/lolipop.mjs verify <url> # 本人確認メールの認証URLを開く(下記参照)
+node scripts/lolipop.mjs dump <path>  # 任意の管理ページのテキスト/リンク/フォームを出力
+node scripts/lolipop.mjs logout       # 保存セッションを破棄
 ```
 
 - セッション(Cookie)は `~/.config/lolipop-skill/state.json` に保存され再利用される。
@@ -47,6 +51,15 @@ node scripts/lolipop.mjs logout      # 保存セッションを破棄
 
 DOM構造はロリポップ側の改修で変わりうる。セレクタが壊れたら `dump` と `debug/` の
 スクリーンショットで現状を確認してから修正する。
+
+## 新しい環境からの初回ログイン(本人確認)
+
+新しいIP/環境からログインすると、登録メールアドレス宛に本人確認メールが送られ、
+認証URL(**発行から5分で失効**)へのアクセスが求められる。手順:
+
+1. `login` を実行(本人確認メールが送信される)
+2. ユーザーに認証URLを共有してもらい、**すぐに** `verify <URL>` を実行する
+3. `dump` や再 `login` を挟まないこと — 再ログインすると新トークンが発行され、手元のURLが無効化される
 
 ## 注意
 

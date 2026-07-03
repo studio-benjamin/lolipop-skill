@@ -109,6 +109,23 @@ async function ensureLoggedIn(page) {
   if (await isLoginPage(page)) await doLogin(page);
 }
 
+// ドメイン/サブドメイン設定ページのテーブルから {domain, folder} を抽出。
+// テーブルが入れ子構造のため行が二重に取れる。ドメイン名でユニーク化する
+async function extractDomainRows(page, key) {
+  const rows = await page.$$eval('table tr', (rows) =>
+    rows
+      .map((r) => [...r.querySelectorAll('td, th')].map((c) => c.innerText.trim()))
+      .filter((r) => r.some((c) => /^https?:\/\//.test(c)))
+  );
+  const seen = new Set();
+  return rows
+    .map((r) => {
+      const i = r.findIndex((c) => /^https?:\/\//.test(c));
+      return { [key]: r[i].replace(/^https?:\/\/|\/$/g, ''), folder: r[i + 1] ?? null };
+    })
+    .filter((d) => !seen.has(d[key]) && seen.add(d[key]));
+}
+
 // ページの可視テキストを整形して返す
 async function pageText(page) {
   return (
@@ -165,6 +182,52 @@ const commands = {
       })),
     }));
     console.log(JSON.stringify({ ok: true, url: page.url(), ...info, text: await pageText(page) }, null, 2));
+  },
+
+  // 独自ドメイン設定 (?mode=domain) の一覧
+  async domains({ page }) {
+    await ensureLoggedIn(page);
+    await page.goto(BASE + '/?mode=domain', { waitUntil: 'domcontentloaded' });
+    const domains = await extractDomainRows(page, 'domain');
+    console.log(JSON.stringify({ ok: true, count: domains.length, domains }, null, 2));
+  },
+
+  // サブドメイン設定 (?mode=subdomain) の一覧
+  async subdomains({ page }) {
+    await ensureLoggedIn(page);
+    await page.goto(BASE + '/?mode=subdomain', { waitUntil: 'domcontentloaded' });
+    const subdomains = await extractDomainRows(page, 'subdomain');
+    console.log(JSON.stringify({ ok: true, count: subdomains.length, subdomains }, null, 2));
+  },
+
+  // 独自SSL (?mode=ssl) の設定状況
+  // リストは .ssl-block__domain スパンに非同期でステータスが載る
+  async ssl({ page }) {
+    await ensureLoggedIn(page);
+    await page.goto(BASE + '/?mode=ssl', { waitUntil: 'domcontentloaded' });
+    // 「さらに読み込む」を全展開
+    for (let i = 0; i < 30; i++) {
+      const more = page.locator('text=さらに読み込む').first();
+      if (!(await more.isVisible().catch(() => false))) break;
+      await more.click().catch(() => {});
+      await page.waitForTimeout(600);
+    }
+    // 非同期のステータス読み込み完了を待つ
+    await page
+      .waitForFunction(() => document.querySelectorAll('.ssl-block__domain--loading').length === 0, {
+        timeout: 20000,
+      })
+      .catch(() => {});
+    const items = await page.$$eval('.ssl-block__domain', (spans) =>
+      spans.map((s) => {
+        const domain = (s.querySelector('a')?.textContent ?? s.innerText.split('\n')[0]).trim();
+        const status = s.innerText.replaceAll(domain, '').replace(/\s+/g, ' ').trim();
+        return { domain, protected: !/設定できません|SSL化されていません/.test(status), status };
+      })
+    );
+    const seen = new Set();
+    const ssl = items.filter((i) => !seen.has(i.domain) && seen.add(i.domain));
+    console.log(JSON.stringify({ ok: true, count: ssl.length, ssl }, null, 2));
   },
 
   // 本人確認メールの認証URLを開く。ログイン試行はしない
